@@ -112,7 +112,7 @@ Activate your virtual environment first:
 source .venv/bin/activate
 ```
 
-### Run ADK Agents (Web UI or CLI)
+### Run ADK Agents
 
 From the repository root, launch the ADK web interface and pick any agent from the dropdown:
 
