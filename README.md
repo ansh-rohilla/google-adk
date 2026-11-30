@@ -48,11 +48,11 @@ google-adk/
 ### 2. Structured Outputs & Multi-Agent Pipelines
 
 - **[`structured_output_agent/`](structured_output_agent/agent.py)**: Defines a Pydantic `Enquiry` model (`name`, `email`, `interested_in`, `budget_inr`) and configures `output_schema=Enquiry` and `output_key="enquiry"` to extract structured student enquiry data without guessing missing fields.
-- **[`enquiry_pipeline_agent/`](enquiry_pipeline_agent/agent.py)**: Extends `structured_output_agent` into a 4-stage `SequentialAgent` + `ParallelAgent` + `LoopAgent` workflow:
-  1. `extractor_agent` extracts the `Enquiry` Pydantic model into `enquiry` session state.
-  2. `research_parallel` (`ParallelAgent`) concurrently runs `pricing_agent` (`calculate_pricing_plan` → `pricing_plan`) and `curriculum_agent` (`lookup_curriculum_and_faqs` → `curriculum_notes`).
-  3. `refinement_loop` (`LoopAgent`, `max_iterations=3`) alternates between `advisor_agent` (synthesizes `enquiry`, `pricing_plan`, and `curriculum_notes` into `proposal`) and `reviewer_agent` (audits `proposal` against the verified state, either writing `review_feedback` or calling `exit_loop`).
-  4. `final_formatter_agent` presents the extracted enquiry summary and approved reply. Includes [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py) to inspect each agent's events and final session state.
+- **[`enquiry_pipeline_agent/`](enquiry_pipeline_agent/agent.py)**: Extends `structured_output_agent` into a 4-stage `SequentialAgent` + `ParallelAgent` + `LoopAgent` workflow with lifecycle callbacks and plugin telemetry:
+  1. `extractor_agent` extracts the `Enquiry` Pydantic model into `enquiry` session state, guarded by a `before_model_callback` (`sanitize_and_guard_input`) that masks 10–16 digit phone/card numbers and short-circuits blank inputs.
+  2. `research_parallel` (`ParallelAgent`) concurrently runs `pricing_agent` (`calculate_pricing_plan` → `pricing_plan`) and `curriculum_agent` (`lookup_curriculum_and_faqs` → `curriculum_notes`), using a `before_tool_callback` (`normalize_course_args`) to normalize course names.
+  3. `refinement_loop` (`LoopAgent`, `max_iterations=3`) tracks pass counts via `before_agent_callback` (`track_loop_iteration`) and alternates between `advisor_agent` (`proposal`) and `reviewer_agent` (calls `approve_proposal` with `ToolContext` to set `proposal_approved=True` and exit the loop, or writes `review_feedback`).
+  4. `final_formatter_agent` uses a dynamic `InstructionProvider` (`build_formatter_instruction`) to present the approved reply or surface a `NEEDS HUMAN REVIEW` warning if `max_iterations` is hit without approval. Includes [`plugins.py`](enquiry_pipeline_agent/plugins.py) (`PipelineTelemetryPlugin`) and [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py).
 
 ### 3. MCP (Model Context Protocol) Integrations
 

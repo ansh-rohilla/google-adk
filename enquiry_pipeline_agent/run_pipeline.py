@@ -10,6 +10,7 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 from agent import root_agent
+from plugins import PipelineTelemetryPlugin
 
 APP_NAME = "enquiry_pipeline"
 USER_ID = "student_demo"
@@ -17,15 +18,21 @@ USER_ID = "student_demo"
 
 async def main() -> None:
     session_service = InMemorySessionService()
-    runner = Runner(agent=root_agent, app_name=APP_NAME, session_service=session_service)
+    telemetry = PipelineTelemetryPlugin()
+    runner = Runner(
+        agent=root_agent,
+        app_name=APP_NAME,
+        session_service=session_service,
+        plugins=[telemetry],
+    )
 
     session = await session_service.create_session(app_name=APP_NAME, user_id=USER_ID)
 
     sample_message = (
-        "Hi, I am Priya Sharma. I want to learn GenAI and MLOps. "
+        "Hi, I am Priya Sharma (call me on 9876543210). I want to learn GenAI and MLOps. "
         "My total budget is around 20k right now."
     )
-    print(f"User: {sample_message}\n")
+    print(f"User: {sample_message}\n", flush=True)
 
     content = types.Content(role="user", parts=[types.Part(text=sample_message)])
 
@@ -49,9 +56,13 @@ async def main() -> None:
         user_id=USER_ID,
         session_id=session.id,
     )
-    print("\n=== Final Session State Keys ===")
+    print("\n=== Final Session State Keys ===", flush=True)
     for key, value in updated_session.state.items():
-        print(f"- {key}: {repr(value)[:140]}")
+        print(f"- {key}: {repr(value)[:140]}", flush=True)
+
+    print("\n=== Pipeline Telemetry ===", flush=True)
+    for key, value in telemetry.summary().items():
+        print(f"- {key}: {value}", flush=True)
 
 
 if __name__ == "__main__":

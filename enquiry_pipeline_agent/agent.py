@@ -1,13 +1,20 @@
-from typing import Literal
+import re
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from google.adk.agents import LlmAgent, LoopAgent, ParallelAgent, SequentialAgent
-from google.adk.tools import exit_loop
+from google.adk.agents.context import Context
+from google.adk.agents.readonly_context import ReadonlyContext
+from google.adk.models.llm_request import LlmRequest
+from google.adk.models.llm_response import LlmResponse
+from google.adk.tools import ToolContext
+from google.adk.tools.base_tool import BaseTool
+from google.genai import types
 
 MODEL = "gemini-3.5-flash"
 
 # ---------------------------------------------------------------------------
-# Course Catalog & Specialist Tools (used by parallel research agents)
+# Course Catalog & Specialist Tools
 # ---------------------------------------------------------------------------
 
 COURSE_CATALOG = {
@@ -53,7 +60,21 @@ COURSE_CATALOG = {
     },
 }
 
+COURSE_ALIASES = {
+    "genai": "GenAI",
+    "gen ai": "GenAI",
+    "generative ai": "GenAI",
+    "data science": "Data Science",
+    "ds": "Data Science",
+    "mlops": "MLOps",
+    "ml ops": "MLOps",
+    "deep learning": "Deep Learning",
+    "dl": "Deep Learning",
+    "other": "Other",
+}
+
 BUNDLE_DISCOUNT_RATE = 0.10
+PHONE_OR_CARD_PATTERN = re.compile(r"\b(?:\+?\d{1,3}[- ]?)?\d{10,16}\b")
 
 
 def calculate_pricing_plan(courses: list[str], budget_inr: int | None = None) -> dict:
@@ -138,6 +159,75 @@ def lookup_curriculum_and_faqs(course_name: str) -> dict:
     }
 
 
+def approve_proposal(approval_note: str, tool_context: ToolContext) -> dict:
+    """Mark the proposal approved in session state and exit the refinement loop.
+
+    Args:
+        approval_note: Brief confirmation note explaining why the proposal passed review.
+    """
+    tool_context.state["proposal_approved"] = True
+    tool_context.state["approval_note"] = approval_note
+    tool_context.actions.escalate = True
+    tool_context.actions.skip_summarization = True
+    return {"status": "approved", "note": approval_note}
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle Callbacks
+# ---------------------------------------------------------------------------
+
+def sanitize_and_guard_input(
+    callback_context: Context, llm_request: LlmRequest
+) -> LlmResponse | None:
+    """Mask 10-16 digit phone/card numbers and short-circuit blank inputs."""
+    redacted = False
+    latest_text = ""
+
+    for content in llm_request.contents or []:
+        for part in content.parts or []:
+            if not part.text:
+                continue
+            cleaned, count = PHONE_OR_CARD_PATTERN.subn("[REDACTED_NUMBER]", part.text)
+            if count > 0:
+                part.text = cleaned
+                redacted = True
+            if content.role == "user":
+                latest_text = cleaned.strip()
+
+    if redacted:
+        callback_context.state["pii_redacted"] = True
+
+    if not latest_text:
+        fallback_json = '{"name": null, "email": null, "interested_in": ["Other"], "budget_inr": null}'
+        return LlmResponse(
+            content=types.Content(role="model", parts=[types.Part(text=fallback_json)])
+        )
+    return None
+
+
+def normalize_course_args(
+    tool: BaseTool, args: dict[str, Any], tool_context: Context
+) -> None:
+    """Normalize course name casing/aliases before running catalog tools."""
+    if isinstance(args.get("course_name"), str):
+        key = args["course_name"].strip().lower()
+        args["course_name"] = COURSE_ALIASES.get(key, args["course_name"])
+
+    if isinstance(args.get("courses"), list):
+        args["courses"] = [
+            COURSE_ALIASES.get(c.strip().lower(), c) if isinstance(c, str) else c
+            for c in args["courses"]
+        ]
+
+
+def track_loop_iteration(callback_context: Context) -> None:
+    """Track LoopAgent iterations and initialize approval state on pass 1."""
+    current = int(callback_context.state.get("loop_iteration", 0)) + 1
+    callback_context.state["loop_iteration"] = current
+    if current == 1:
+        callback_context.state["proposal_approved"] = False
+
+
 # ---------------------------------------------------------------------------
 # Stage 1: Structured Extraction (extends structured_output_agent)
 # ---------------------------------------------------------------------------
@@ -166,12 +256,12 @@ extractor_agent = LlmAgent(
     ),
     output_schema=Enquiry,
     output_key="enquiry",
+    before_model_callback=sanitize_and_guard_input,
 )
 
 
 # ---------------------------------------------------------------------------
 # Stage 2: Parallel Research Fan-Out (ParallelAgent)
-# Both sub-agents run concurrently and write to disjoint output_keys.
 # ---------------------------------------------------------------------------
 
 pricing_agent = LlmAgent(
@@ -188,6 +278,7 @@ pricing_agent = LlmAgent(
     ),
     tools=[calculate_pricing_plan],
     output_key="pricing_plan",
+    before_tool_callback=normalize_course_args,
 )
 
 curriculum_agent = LlmAgent(
@@ -203,6 +294,7 @@ curriculum_agent = LlmAgent(
     ),
     tools=[lookup_curriculum_and_faqs],
     output_key="curriculum_notes",
+    before_tool_callback=normalize_course_args,
 )
 
 research_parallel = ParallelAgent(
@@ -239,6 +331,7 @@ advisor_agent = LlmAgent(
         "5. If `review_feedback` is non-empty, fix every issue the reviewer flagged."
     ),
     output_key="proposal",
+    before_agent_callback=track_loop_iteration,
 )
 
 reviewer_agent = LlmAgent(
@@ -259,11 +352,11 @@ reviewer_agent = LlmAgent(
         "from `pricing_plan` (or politely asked if null).\n"
         "4. Email is handled properly (confirmed if present, politely requested if null).\n"
         "5. Tone is warm, concise, and clear.\n\n"
-        "If ALL 5 criteria pass, call the `exit_loop` tool immediately and write `APPROVED`.\n"
-        "If ANY criterion fails, do NOT call `exit_loop`. Instead, output a short numbered list "
-        "of exact fixes the advisor must make."
+        "If ALL 5 criteria pass, call `approve_proposal` with a short `approval_note`.\n"
+        "If ANY criterion fails, do NOT call `approve_proposal`. Instead, output a short "
+        "numbered list of exact fixes the advisor must make."
     ),
-    tools=[exit_loop],
+    tools=[approve_proposal],
     output_key="review_feedback",
 )
 
@@ -276,26 +369,48 @@ refinement_loop = LoopAgent(
 
 
 # ---------------------------------------------------------------------------
-# Stage 4: Final Presentation (SequentialAgent step after LoopAgent exits)
+# Stage 4: Final Presentation with max_iterations Fallback
 # ---------------------------------------------------------------------------
+
+def build_formatter_instruction(readonly_context: ReadonlyContext) -> str:
+    """Tailor final output depending on whether the loop approved the proposal."""
+    approved = bool(readonly_context.state.get("proposal_approved"))
+    iterations = readonly_context.state.get("loop_iteration", 1)
+    enquiry = readonly_context.state.get("enquiry")
+    proposal = readonly_context.state.get("proposal", "")
+    feedback = readonly_context.state.get("review_feedback", "")
+
+    if approved:
+        return (
+            f"The proposal was approved after {iterations} review pass(es).\n"
+            "Present the final result cleanly in Markdown with two sections:\n"
+            f"1. **Extracted Enquiry** — summarize `{enquiry}` concisely.\n"
+            f"2. **Recommended Reply** — output this approved proposal verbatim:\n\n{proposal}"
+        )
+
+    return (
+        f"WARNING: The refinement loop reached max iterations ({iterations}) without QA approval.\n"
+        "Present the output cleanly in Markdown with three sections:\n"
+        "1. **Status: NEEDS HUMAN REVIEW** — warn that QA did not approve the draft and "
+        f"include this unresolved feedback:\n{feedback}\n"
+        f"2. **Extracted Enquiry** — summarize `{enquiry}` concisely.\n"
+        f"3. **Latest Draft** — output this unapproved draft verbatim:\n\n{proposal}"
+    )
+
 
 final_formatter_agent = LlmAgent(
     name="final_formatter_agent",
     model=MODEL,
-    description="Presents the extracted enquiry summary and approved final proposal.",
-    instruction=(
-        "Present the final result cleanly in Markdown with two sections:\n"
-        "1. **Extracted Enquiry** — summarize `{enquiry}` concisely.\n"
-        "2. **Recommended Reply** — output the polished proposal from `{proposal}` verbatim "
-        "(do not alter facts or numbers)."
-    ),
+    description="Presents the extracted enquiry summary and approved final proposal (or human-review alert).",
+    instruction=build_formatter_instruction,
 )
 
 root_agent = SequentialAgent(
     name="enquiry_pipeline",
     description=(
-        "Multi-agent pipeline: extracts structured enquiry data, runs parallel pricing and "
-        "curriculum research, iteratively drafts and reviews a proposal, and formats the output."
+        "Multi-agent pipeline: extracts structured enquiry data with PII redaction, runs "
+        "parallel pricing and curriculum research, iteratively drafts/reviews with custom "
+        "ToolContext approval, and handles max_iterations fallback."
     ),
     sub_agents=[extractor_agent, research_parallel, refinement_loop, final_formatter_agent],
 )
