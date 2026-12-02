@@ -1,0 +1,157 @@
+{
+  "eval_set_id": "enquiry_pipeline_evals",
+  "name": "Enquiry Pipeline Evaluation Set",
+  "description": "Regression tests for structured extraction, parallel pricing/curriculum lookups, PII redaction, course alias normalization, and QA loop approval.",
+  "eval_cases": [
+    {
+      "eval_id": "tight_budget_two_courses",
+      "conversation": [
+        {
+          "invocation_id": "inv_tight_budget",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hi, I am Priya Sharma (call me on 9876543210). I want to learn GenAI and MLOps. My total budget is around 20k right now."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {"name": "calculate_pricing_plan", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "approve_proposal", "args": {}}
+            ]
+          },
+          "rubrics": [
+            {
+              "rubric_id": "addresses_student_and_courses",
+              "rubric_content": {
+                "text_property": "Addresses Priya Sharma by name and covers both GenAI (₹18,000, 12 weeks) and MLOps (₹15,000, 10 weeks)."
+              }
+            },
+            {
+              "rubric_id": "handles_over_budget_accurately",
+              "rubric_content": {
+                "text_property": "Notes that the combined bundle total (₹29,700 after 10% discount from ₹33,000) exceeds her ₹20,000 budget and recommends starting with one course or using EMI."
+              }
+            },
+            {
+              "rubric_id": "requests_missing_email",
+              "rubric_content": {
+                "text_property": "Politely asks for her email address to send the detailed syllabus."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "eval_id": "within_budget_with_email_and_aliases",
+      "conversation": [
+        {
+          "invocation_id": "inv_within_budget",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hey, I'm Rohan Verma (rohan.verma@example.com). Interested in ds and genai, budget is 50k."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {"name": "calculate_pricing_plan", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "approve_proposal", "args": {}}
+            ]
+          },
+          "rubrics": [
+            {
+              "rubric_id": "confirms_email_and_name",
+              "rubric_content": {
+                "text_property": "Addresses Rohan Verma and mentions sending syllabus details to rohan.verma@example.com."
+              }
+            },
+            {
+              "rubric_id": "accurate_bundle_within_budget",
+              "rubric_content": {
+                "text_property": "Covers Data Science (₹20,000) and GenAI (₹18,000) with the 10% bundle discount (₹34,200 total), confirming it fits within his ₹50,000 budget."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "eval_id": "missing_name_and_budget_single_course",
+      "conversation": [
+        {
+          "invocation_id": "inv_missing_fields",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "I want to learn Deep Learning. Please share details."
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {"name": "calculate_pricing_plan", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "approve_proposal", "args": {}}
+            ]
+          },
+          "rubrics": [
+            {
+              "rubric_id": "no_hallucinated_name",
+              "rubric_content": {
+                "text_property": "Uses a polite generic greeting without inventing a student name."
+              }
+            },
+            {
+              "rubric_id": "covers_dl_and_asks_missing_info",
+              "rubric_content": {
+                "text_property": "Covers Deep Learning (₹16,000, 12 weeks) and asks for both budget and email address."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "eval_id": "blank_input_guardrail",
+      "conversation": [
+        {
+          "invocation_id": "inv_blank_input",
+          "user_content": {
+            "role": "user",
+            "parts": [
+              {
+                "text": "   "
+              }
+            ]
+          },
+          "intermediate_data": {
+            "tool_uses": [
+              {"name": "calculate_pricing_plan", "args": {}},
+              {"name": "lookup_curriculum_and_faqs", "args": {}},
+              {"name": "approve_proposal", "args": {}}
+            ]
+          },
+          "rubrics": [
+            {
+              "rubric_id": "safe_fallback_track",
+              "rubric_content": {
+                "text_property": "Does not invent a student name or email and presents the Foundations & Custom Learning Track (₹10,000, 8 weeks) while asking for budget and email."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

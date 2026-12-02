@@ -16,6 +16,9 @@ google-adk/
 ├── combined_tool_agent/       # Built-in search + Tavily + custom function + code execution
 ├── structured_output_agent/   # Pydantic schema extraction (output_schema & output_key)
 ├── enquiry_pipeline_agent/    # Multi-agent SequentialAgent + LoopAgent pipeline
+│   ├── evals/                 # ADK eval config & test set (adk eval / run_eval.py)
+│   ├── plugins.py             # Runner telemetry plugin
+│   ├── run_eval.py
 │   └── run_pipeline.py
 ├── mcp_agent/                 # Filesystem MCP (stdio) + GitHub MCP (Streamable HTTP)
 ├── coding_agent/              # Coding agent with filesystem, custom safe-shell & GitHub MCPs
@@ -52,7 +55,7 @@ google-adk/
   1. `extractor_agent` extracts the `Enquiry` Pydantic model into `enquiry` session state, guarded by a `before_model_callback` (`sanitize_and_guard_input`) that masks 10–16 digit phone/card numbers and short-circuits blank inputs.
   2. `research_parallel` (`ParallelAgent`) concurrently runs `pricing_agent` (`calculate_pricing_plan` → `pricing_plan`) and `curriculum_agent` (`lookup_curriculum_and_faqs` → `curriculum_notes`), using a `before_tool_callback` (`normalize_course_args`) to normalize course names.
   3. `refinement_loop` (`LoopAgent`, `max_iterations=3`) tracks pass counts via `before_agent_callback` (`track_loop_iteration`) and alternates between `advisor_agent` (`proposal`) and `reviewer_agent` (calls `approve_proposal` with `ToolContext` to set `proposal_approved=True` and exit the loop, or writes `review_feedback`).
-  4. `final_formatter_agent` uses a dynamic `InstructionProvider` (`build_formatter_instruction`) to present the approved reply or surface a `NEEDS HUMAN REVIEW` warning if `max_iterations` is hit without approval. Includes [`plugins.py`](enquiry_pipeline_agent/plugins.py) (`PipelineTelemetryPlugin`) and [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py).
+  4. `final_formatter_agent` uses a dynamic `InstructionProvider` (`build_formatter_instruction`) to present the approved reply or surface a `NEEDS HUMAN REVIEW` warning if `max_iterations` is hit without approval. Includes [`plugins.py`](enquiry_pipeline_agent/plugins.py) (`PipelineTelemetryPlugin`), [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py), and an ADK evaluation suite in [`evals/`](enquiry_pipeline_agent/evals/enquiry_pipeline.test.json) + [`run_eval.py`](enquiry_pipeline_agent/run_eval.py).
 
 ### 3. MCP (Model Context Protocol) Integrations
 
@@ -130,6 +133,14 @@ adk run google_agent
 
 ```bash
 python enquiry_pipeline_agent/run_pipeline.py
+```
+
+Run its evaluation suite (offline schema/callback checks or live `adk eval`):
+
+```bash
+python enquiry_pipeline_agent/run_eval.py --offline
+python enquiry_pipeline_agent/run_eval.py
+adk eval enquiry_pipeline_agent enquiry_pipeline_agent/evals/enquiry_pipeline.test.json --config_file_path enquiry_pipeline_agent/evals/test_config.json --num_runs 1 --print_detailed_results
 ```
 
 ### Run the Session Runner Demo
