@@ -7,11 +7,16 @@ from types import SimpleNamespace
 from dotenv import load_dotenv
 from google.adk.evaluation import AgentEvaluator
 from google.adk.evaluation.eval_case import IntermediateData, Invocation
-from google.adk.evaluation.eval_config import EvalConfig
-from google.adk.evaluation.eval_metrics import EvalMetric, EvalStatus, ToolTrajectoryCriterion
+from google.adk.evaluation.eval_config import EvalConfig, get_eval_metrics_from_config
+from google.adk.evaluation.eval_metrics import EvalMetric, EvalStatus, PrebuiltMetrics, ToolTrajectoryCriterion
 from google.adk.evaluation.eval_set import EvalSet
+from google.adk.evaluation.rubric_based_final_response_quality_v1 import (
+    RubricBasedFinalResponseQualityV1Evaluator,
+)
 from google.adk.evaluation.trajectory_evaluator import TrajectoryEvaluator
 from google.adk.models.llm_request import LlmRequest
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -93,7 +98,9 @@ def run_offline_checks() -> None:
     loop_ctx = SimpleNamespace(state={}, actions=SimpleNamespace(escalate=False, skip_summarization=False))
     track_loop_iteration(loop_ctx)
     unapproved = build_formatter_instruction(
-        SimpleNamespace(state={**loop_ctx.state, "loop_iteration": 3, "review_feedback": "Fix email", "proposal": "Draft"})
+        SimpleNamespace(
+            state={**loop_ctx.state, "loop_iteration": 3, "review_feedback": "Fix email", "proposal": "Draft"}
+        )
     )
     assert "NEEDS HUMAN REVIEW" in unapproved
 
@@ -105,14 +112,73 @@ def run_offline_checks() -> None:
     print(f"Offline checks passed ({len(eval_set.eval_cases)} eval cases validated).")
 
 
-async def run_live_eval() -> None:
-    """Run ADK AgentEvaluator against the live Gemini model."""
-    await AgentEvaluator.evaluate(
-        agent_module="enquiry_pipeline_agent",
-        eval_dataset_file_path_or_dir=str(EVAL_SET_PATH),
-        num_runs=1,
-        print_detailed_results=True,
+async def run_live_eval(case_id: str | None = None) -> None:
+    """Run live evaluations using Runner + ADK TrajectoryEvaluator & RubricEvaluator."""
+    from enquiry_pipeline_agent.agent import root_agent
+
+    eval_config = EvalConfig.model_validate_json(EVAL_CONFIG_PATH.read_text(encoding="utf-8"))
+    eval_set = EvalSet.model_validate_json(EVAL_SET_PATH.read_text(encoding="utf-8"))
+    metrics = {m.metric_name: m for m in get_eval_metrics_from_config(eval_config)}
+
+    cases = eval_set.eval_cases
+    if case_id:
+        cases = [c for c in cases if c.eval_id == case_id]
+        if not cases:
+            valid_ids = [c.eval_id for c in eval_set.eval_cases]
+            raise ValueError(f"Unknown eval case '{case_id}'. Valid cases: {valid_ids}")
+
+    traj_evaluator = TrajectoryEvaluator(
+        eval_metric=metrics[PrebuiltMetrics.TOOL_TRAJECTORY_AVG_SCORE.value]
     )
+    rubric_evaluator = RubricBasedFinalResponseQualityV1Evaluator(
+        eval_metric=metrics[PrebuiltMetrics.RUBRIC_BASED_FINAL_RESPONSE_QUALITY_V1.value]
+    )
+
+    session_service = InMemorySessionService()
+    runner = Runner(agent=root_agent, app_name="enquiry_pipeline_eval", session_service=session_service)
+
+    all_passed = True
+    for eval_case in cases:
+        expected_inv = eval_case.conversation[0]
+        session = await session_service.create_session(app_name="enquiry_pipeline_eval", user_id="eval_user")
+
+        tool_uses: list[types.FunctionCall] = []
+        final_content: types.Content | None = None
+        async for event in runner.run_async(
+            user_id="eval_user",
+            session_id=session.id,
+            new_message=expected_inv.user_content,
+        ):
+            if event.content and event.content.parts:
+                for part in event.content.parts:
+                    if part.function_call:
+                        tool_uses.append(part.function_call)
+                if event.author == "final_formatter_agent" and event.is_final_response():
+                    final_content = event.content
+
+        actual_inv = Invocation(
+            user_content=expected_inv.user_content,
+            final_response=final_content,
+            intermediate_data=IntermediateData(tool_uses=tool_uses),
+            rubrics=expected_inv.rubrics,
+        )
+
+        traj_res = traj_evaluator.evaluate_invocations([actual_inv], [expected_inv])
+        rubric_res = await rubric_evaluator.evaluate_invocations([actual_inv], [expected_inv])
+
+        passed = (
+            traj_res.overall_eval_status == EvalStatus.PASSED
+            and rubric_res.overall_eval_status == EvalStatus.PASSED
+        )
+        all_passed = all_passed and passed
+        print(
+            f"[{eval_case.eval_id}] "
+            f"trajectory={traj_res.overall_score} ({traj_res.overall_eval_status.name}) | "
+            f"rubric={rubric_res.overall_score} ({rubric_res.overall_eval_status.name})"
+        )
+
+    if not all_passed:
+        raise SystemExit(1)
 
 
 def main() -> None:
@@ -122,12 +188,17 @@ def main() -> None:
         action="store_true",
         help="Validate eval schemas, trajectory matching, callbacks, and fallback logic without API calls.",
     )
+    parser.add_argument(
+        "--case",
+        default=None,
+        help="Optional eval_id to run a single live case (e.g. tight_budget_two_courses).",
+    )
     args = parser.parse_args()
 
     if args.offline:
         run_offline_checks()
     else:
-        asyncio.run(run_live_eval())
+        asyncio.run(run_live_eval(case_id=args.case))
 
 
 if __name__ == "__main__":

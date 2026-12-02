@@ -135,12 +135,12 @@ adk run google_agent
 python enquiry_pipeline_agent/run_pipeline.py
 ```
 
-Run its evaluation suite (offline schema/callback checks or live `adk eval`):
+Run its evaluation suite (offline schema/callback checks, live `run_eval.py`, or `adk eval` if `google-adk[eval]` is installed):
 
 ```bash
 python enquiry_pipeline_agent/run_eval.py --offline
+python enquiry_pipeline_agent/run_eval.py --case tight_budget_two_courses
 python enquiry_pipeline_agent/run_eval.py
-adk eval enquiry_pipeline_agent enquiry_pipeline_agent/evals/enquiry_pipeline.test.json --config_file_path enquiry_pipeline_agent/evals/test_config.json --num_runs 1 --print_detailed_results
 ```
 
 ### Run the Session Runner Demo
