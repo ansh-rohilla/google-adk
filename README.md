@@ -57,7 +57,7 @@ google-adk/
   3. `refinement_loop` (`LoopAgent`, `max_iterations=3`) tracks pass counts via `before_agent_callback` (`track_loop_iteration`) and alternates between `advisor_agent` (`proposal`) and `reviewer_agent` (calls `approve_proposal` with `ToolContext` to set `proposal_approved=True` and exit the loop, or writes `review_feedback`).
   4. `final_formatter_agent` uses a dynamic `InstructionProvider` (`build_formatter_instruction`) to present the approved reply or surface a `NEEDS HUMAN REVIEW` warning if `max_iterations` is hit without approval. Includes [`plugins.py`](enquiry_pipeline_agent/plugins.py) (`PipelineTelemetryPlugin`), [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py), and an ADK evaluation suite in [`evals/`](enquiry_pipeline_agent/evals/enquiry_pipeline.test.json) + [`run_eval.py`](enquiry_pipeline_agent/run_eval.py).
 
-### 3. MCP (Model Context Protocol) Integrations
+### 3. MCP Integrations
 
 - **[`mcp_agent/`](mcp_agent/agent.py)** (`github_publisher`):
   - Connects to `@modelcontextprotocol/server-filesystem` over stdio, scoped to [`mcp_agent/files/`](mcp_agent/files/).
