@@ -15,6 +15,9 @@ google-adk/
 ├── code_exec_agent/           # Agent using ADK's BuiltInCodeExecutor
 ├── combined_tool_agent/       # Built-in search + Tavily + custom function + code execution
 ├── structured_output_agent/   # Pydantic schema extraction (output_schema & output_key)
+├── support_coordinator_agent/ # Coordinator routing via AgentTool + sub_agents
+│   ├── run_demo.py
+│   └── test_agent.py
 ├── enquiry_pipeline_agent/    # Multi-agent SequentialAgent + LoopAgent pipeline
 │   ├── evals/                 # ADK eval config & test set (adk eval / run_eval.py)
 │   ├── plugins.py             # Runner telemetry plugin
@@ -56,6 +59,10 @@ google-adk/
   2. `research_parallel` (`ParallelAgent`) concurrently runs `pricing_agent` (`calculate_pricing_plan` → `pricing_plan`) and `curriculum_agent` (`lookup_curriculum_and_faqs` → `curriculum_notes`), using a `before_tool_callback` (`normalize_course_args`) to normalize course names.
   3. `refinement_loop` (`LoopAgent`, `max_iterations=3`) tracks pass counts via `before_agent_callback` (`track_loop_iteration`) and alternates between `advisor_agent` (`proposal`) and `reviewer_agent` (calls `approve_proposal` with `ToolContext` to set `proposal_approved=True` and exit the loop, or writes `review_feedback`).
   4. `final_formatter_agent` uses a dynamic `InstructionProvider` (`build_formatter_instruction`) to present the approved reply or surface a `NEEDS HUMAN REVIEW` warning if `max_iterations` is hit without approval. Includes [`plugins.py`](enquiry_pipeline_agent/plugins.py) (`PipelineTelemetryPlugin`), [`run_pipeline.py`](enquiry_pipeline_agent/run_pipeline.py), and an ADK evaluation suite in [`evals/`](enquiry_pipeline_agent/evals/enquiry_pipeline.test.json) + [`run_eval.py`](enquiry_pipeline_agent/run_eval.py).
+
+- **[`support_coordinator_agent/`](support_coordinator_agent/agent.py)**: Demonstrates LLM-driven multi-agent routing and delegation with both ADK delegation primitives in one support-desk workflow:
+  - **Call-and-return (`AgentTool`)**: `support_coordinator` wraps `policy_lookup_agent` (`lookup_policy`) inside `AgentTool` to answer policy questions (`refunds`, `sla`, `security`, `upgrades`) directly without relinquishing conversation control.
+  - **Handoff (`sub_agents` + `transfer_to_agent`)**: Routes order/refund tasks (`get_order_details`, `initiate_refund`) to `billing_specialist` and outages/diagnostics/ticketing (`check_service_status`, `run_diagnostics`, `create_support_ticket`) to `technical_specialist`, with `disallow_transfer_to_peers=True` to enforce hub-and-spoke routing back through `support_coordinator`. Includes [`run_demo.py`](support_coordinator_agent/run_demo.py) and offline tests in [`test_agent.py`](support_coordinator_agent/test_agent.py).
 
 ### 3. MCP Integrations
 
@@ -127,6 +134,13 @@ Or run a specific agent directly in the terminal:
 
 ```bash
 adk run google_agent
+```
+
+### Run the Support Coordinator Demo & Offline Tests
+
+```bash
+python -m unittest -v support_coordinator_agent/test_agent.py
+python support_coordinator_agent/run_demo.py
 ```
 
 ### Run the Multi-Agent Enquiry Pipeline
