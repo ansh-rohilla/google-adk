@@ -11,7 +11,7 @@ from google.genai import types
 from state_agent.agent import root_agent  # <- your existing agent
 
 APP_NAME = "session_agent"
-USER_ID = "nitish"
+USER_ID = "ansh"
 
 # ---------------------------------------------------------------
 # 1. SessionService: where sessions are stored
@@ -35,7 +35,7 @@ def create_session():
     session = asyncio.run(
         session_service.create_session(app_name=APP_NAME,
                                        user_id=USER_ID,
-                                       state={"student_name": "Nitish"}
+                                       state={"student_name": "Ansh"}
                                     )
     )
     #print(f"STATE at creation: {session.state}")
@@ -79,7 +79,7 @@ def show_state(session_id: str):
 # ---------------------------------------------------------------
 chat_1 = create_session()
 
-ask(chat_1.id, "What is an AI agent?", state_delta={"mode": "beginner"})
-ask(chat_1.id, "What is an AI agent?", state_delta={"mode": "advanced"})
+ask(chat_1.id, "What is ML?", state_delta={"mode": "beginner"})
+ask(chat_1.id, "What is ML?", state_delta={"mode": "advanced"})
 
 show_state(chat_1.id)
